@@ -37,13 +37,20 @@ class ImportarClientesJobIntegrationTest {
     }
 
     @Test
-    void deveImportarCsvParaBanco() throws Exception {
+    void deveImportarCsvParaBancoEmTresSteps() throws Exception {
         JobExecution execution = jobLauncher.run(importarClientesJob, new JobParametersBuilder()
                 .addString("inputFile", "classpath:data/clientes-teste.csv")
                 .addLong("run.id", System.nanoTime())
                 .toJobParameters());
 
         assertThat(execution.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(execution.getStepExecutions())
+                .extracting(StepExecution::getStepName)
+                .containsExactlyInAnyOrder(
+                        BatchJobConfig.STEP_VALIDACAO,
+                        BatchJobConfig.STEP_TRANSFORMACAO,
+                        BatchJobConfig.STEP_CARGA
+                );
 
         List<ClienteProcessado> clientes = repository.findAll();
         assertThat(clientes).hasSize(2);
@@ -54,7 +61,7 @@ class ImportarClientesJobIntegrationTest {
     }
 
     @Test
-    void devePularRegistroComErroDeValidacao() throws Exception {
+    void devePularRegistroComErroDeValidacaoNoStepDeValidacao() throws Exception {
         JobExecution execution = jobLauncher.run(importarClientesJob, new JobParametersBuilder()
                 .addString("inputFile", "classpath:data/clientes-teste-com-invalido.csv")
                 .addLong("run.id", System.nanoTime())
@@ -62,8 +69,15 @@ class ImportarClientesJobIntegrationTest {
 
         assertThat(execution.getStatus()).isEqualTo(BatchStatus.COMPLETED);
 
-        StepExecution stepExecution = execution.getStepExecutions().iterator().next();
-        assertThat(stepExecution.getProcessSkipCount()).isEqualTo(1);
+        StepExecution validacao = stepPorNome(execution, BatchJobConfig.STEP_VALIDACAO);
+        assertThat(validacao.getProcessSkipCount()).isEqualTo(1);
         assertThat(repository.count()).isEqualTo(2);
+    }
+
+    private StepExecution stepPorNome(JobExecution execution, String stepName) {
+        return execution.getStepExecutions().stream()
+                .filter(step -> stepName.equals(step.getStepName()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Step não encontrado: " + stepName));
     }
 }

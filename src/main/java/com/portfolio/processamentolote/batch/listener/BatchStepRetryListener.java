@@ -1,6 +1,6 @@
 package com.portfolio.processamentolote.batch.listener;
 
-import com.portfolio.processamentolote.batch.model.CsvRecord;
+import com.portfolio.processamentolote.batch.model.ClienteTransformado;
 import com.portfolio.processamentolote.domain.ClienteProcessado;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -12,26 +12,24 @@ import org.springframework.retry.RetryContext;
 import org.springframework.retry.RetryListener;
 import org.springframework.stereotype.Component;
 
-import java.util.Locale;
-
 @Component
-public class BatchStepRetryListener implements RetryListener, ItemProcessListener<CsvRecord, ClienteProcessado> {
+public class BatchStepRetryListener implements RetryListener, ItemProcessListener<ClienteTransformado, ClienteProcessado> {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(BatchStepRetryListener.class);
     private static final ThreadLocal<String> CURRENT_ITEM_IDENTIFIER = new ThreadLocal<>();
 
     @Override
-    public void beforeProcess(CsvRecord item) {
+    public void beforeProcess(ClienteTransformado item) {
         CURRENT_ITEM_IDENTIFIER.set(buildItemIdentifier(item));
     }
 
     @Override
-    public void afterProcess(CsvRecord item, ClienteProcessado result) {
+    public void afterProcess(ClienteTransformado item, ClienteProcessado result) {
         CURRENT_ITEM_IDENTIFIER.remove();
     }
 
     @Override
-    public void onProcessError(CsvRecord item, Exception e) {
+    public void onProcessError(ClienteTransformado item, Exception e) {
         CURRENT_ITEM_IDENTIFIER.set(buildItemIdentifier(item));
     }
 
@@ -62,18 +60,18 @@ public class BatchStepRetryListener implements RetryListener, ItemProcessListene
             return itemIdentifier;
         }
         Object contextItem = context.getAttribute("item");
-        if (contextItem instanceof CsvRecord csvRecord) {
-            return buildItemIdentifier(csvRecord);
+        if (contextItem instanceof ClienteTransformado transformado) {
+            return buildItemIdentifier(transformado);
         }
         return "desconhecido";
     }
 
-    private String buildItemIdentifier(CsvRecord item) {
+    private String buildItemIdentifier(ClienteTransformado item) {
         if (item == null) {
             return "desconhecido";
         }
-        String email = item.email() == null || item.email().isBlank() ? "sem-email" : item.email().trim().toLowerCase(Locale.ROOT);
-        String nome = item.nome() == null || item.nome().isBlank() ? "sem-nome" : item.nome().trim();
+        String email = item.email() == null || item.email().isBlank() ? "sem-email" : item.email();
+        String nome = item.nomeOriginal() == null || item.nomeOriginal().isBlank() ? "sem-nome" : item.nomeOriginal();
         return nome + "|" + email;
     }
 }

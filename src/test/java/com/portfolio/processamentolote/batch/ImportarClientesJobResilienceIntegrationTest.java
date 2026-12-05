@@ -1,9 +1,9 @@
 package com.portfolio.processamentolote.batch;
 
-import com.portfolio.processamentolote.batch.model.CsvRecord;
+import com.portfolio.processamentolote.batch.model.ClienteTransformado;
+import com.portfolio.processamentolote.batch.processor.ClienteCargaProcessor;
 import com.portfolio.processamentolote.domain.ClienteProcessado;
 import com.portfolio.processamentolote.domain.ClienteProcessadoRepository;
-import jakarta.validation.ValidationException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.batch.core.BatchStatus;
@@ -12,7 +12,6 @@ import org.springframework.batch.core.JobExecution;
 import org.springframework.batch.core.JobParametersBuilder;
 import org.springframework.batch.core.StepExecution;
 import org.springframework.batch.core.launch.JobLauncher;
-import org.springframework.batch.item.ItemProcessor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -21,8 +20,6 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.test.context.ActiveProfiles;
 
-import java.time.OffsetDateTime;
-import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -67,8 +64,8 @@ class ImportarClientesJobResilienceIntegrationTest {
                 .toJobParameters());
 
         assertThat(execution.getStatus()).isEqualTo(BatchStatus.FAILED);
-        StepExecution stepExecution = execution.getStepExecutions().iterator().next();
-        assertThat(stepExecution.getStatus().name()).isEqualTo("FAILED");
+        StepExecution carga = stepPorNome(execution, BatchJobConfig.STEP_CARGA);
+        assertThat(carga.getStatus().name()).isEqualTo("FAILED");
         // retry-limit=2 => 1 tentativa inicial + retries até esgotar (3 processamentos no Batch 5.x)
         assertThat(TRANSIENT_ATTEMPTS.get()).isEqualTo(3);
         assertThat(repository.count()).isZero();
@@ -83,11 +80,18 @@ class ImportarClientesJobResilienceIntegrationTest {
 
         assertThat(execution.getStatus()).isEqualTo(BatchStatus.FAILED);
 
-        StepExecution stepExecution = execution.getStepExecutions().iterator().next();
-        assertThat(stepExecution.getProcessSkipCount()).isZero();
+        StepExecution validacao = stepPorNome(execution, BatchJobConfig.STEP_VALIDACAO);
+        assertThat(validacao.getProcessSkipCount()).isZero();
         assertThat(execution.getAllFailureExceptions())
                 .anyMatch(ex -> ex.getClass().getSimpleName().contains("SkipLimitExceededException"));
         assertThat(repository.count()).isZero();
+    }
+
+    private StepExecution stepPorNome(JobExecution execution, String stepName) {
+        return execution.getStepExecutions().stream()
+                .filter(step -> stepName.equals(step.getStepName()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Step não encontrado: " + stepName));
     }
 
     @TestConfiguration
@@ -95,25 +99,16 @@ class ImportarClientesJobResilienceIntegrationTest {
 
         @Bean
         @Primary
-        ItemProcessor<CsvRecord, ClienteProcessado> testClienteProcessor() {
-            return item -> {
-                if (FORCE_TRANSIENT_FAILURE.get() && "JOAO@example.com".equalsIgnoreCase(item.email())) {
-                    TRANSIENT_ATTEMPTS.incrementAndGet();
-                    throw new TransientDataAccessResourceException("falha transitória simulada");
+        ClienteCargaProcessor testClienteCargaProcessor() {
+            return new ClienteCargaProcessor() {
+                @Override
+                public ClienteProcessado process(ClienteTransformado item) {
+                    if (FORCE_TRANSIENT_FAILURE.get() && "joao@example.com".equalsIgnoreCase(item.email())) {
+                        TRANSIENT_ATTEMPTS.incrementAndGet();
+                        throw new TransientDataAccessResourceException("falha transitória simulada");
+                    }
+                    return super.process(item);
                 }
-                if (item.nome() == null || item.nome().isBlank()) {
-                    throw new ValidationException("Nome vazio para e-mail " + item.email());
-                }
-                if (item.email() == null || item.email().isBlank()) {
-                    throw new ValidationException("E-mail vazio para nome " + item.nome());
-                }
-
-                ClienteProcessado cliente = new ClienteProcessado();
-                cliente.setNomeOriginal(item.nome().trim());
-                cliente.setNomeNormalizado(item.nome().trim().toUpperCase(Locale.ROOT));
-                cliente.setEmail(item.email().trim().toLowerCase(Locale.ROOT));
-                cliente.setProcessadoEm(OffsetDateTime.now());
-                return cliente;
             };
         }
     }

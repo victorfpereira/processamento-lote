@@ -5,7 +5,7 @@ Primeiro incremento funcional de um projeto de portfólio com processamento batc
 - Spring Boot 3.5.x + Java 21
 - Spring Batch
 - Postgres via Docker Compose
-- Job que lê CSV, processa e grava no banco
+- Job multi-step: validação → transformação → carga
 - Endpoint simples para disparar job com `inputFile`
 - Agendamento opcional via Spring Scheduler (enable/cron em `application.yml`)
 - Observabilidade básica com Spring Boot Actuator (health + metrics)
@@ -123,20 +123,23 @@ Após disparar o job, os logs trazem início/fim com `status`, `duraçãoMs` e r
 
 Configuração em `application.yml` (`management.endpoints.web.exposure.include`). Detalhes de health ficam em `when_authorized` (sem Spring Security = só o status agregado).
 
-## Comportamento do job
+## Comportamento do job (multi-step)
 
-1. Lê CSV com colunas `nome,email`;
-2. Normaliza nome para maiúsculas e e-mail para minúsculas;
-3. Grava em `clientes_processados`;
-4. Registros inválidos (nome/e-mail vazio) são ignorados com log de `WARN`.
+O `importarClientesJob` executa três steps em sequência, com arquivos intermediários UTF-8 em diretório temporário por execução:
+
+1. **`validacaoStep`**: lê o CSV de entrada (`nome,email`), valida nome/e-mail e grava apenas registros válidos em `validated.csv`;
+2. **`transformacaoStep`**: lê os validados, normaliza nome (maiúsculas) e e-mail (minúsculas) e grava em `transformed.csv`;
+3. **`cargaStep`**: lê os transformados e persiste em `clientes_processados`.
+
+Registros inválidos (nome/e-mail vazio) são **skipped** no step de validação, com log `WARN` (`[SKIP]`), sem interromper o job (respeitando `skip-limit`).
 
 ## Resiliência
 
-- Falhas transitórias no step (ex.: exceções de acesso a dados transitórias) usam **retry com backoff exponencial**.
-- Erros de validação (`ValidationException`) continuam com **skip**, sem interromper o job.
+- Falhas transitórias no **`cargaStep`** (ex.: exceções de acesso a dados transitórias) usam **retry com backoff exponencial**.
+- Erros de validação (`ValidationException`) usam **skip** no **`validacaoStep`**, sem interromper o job.
 - Os logs foram separados:
-  - `[RETRY]` para tentativas de reprocessamento;
-  - `[SKIP]` para registros descartados por validação.
+  - `[RETRY]` para tentativas de reprocessamento na carga;
+  - `[SKIP]` para registros descartados na validação.
 
 Parâmetros de tuning em `application.yml`:
 
@@ -146,7 +149,6 @@ app:
     performance:
       chunk-size: 10
       concurrency: 1
-      throttle-limit: 1
     resilience:
       chunk-size: 10
       skip-limit: 100
@@ -158,13 +160,12 @@ app:
           multiplier: 2.0
 ```
 
-## Paralelismo e throughput (incremento atual)
+## Paralelismo e throughput
 
-O step `importarClientesStep` suporta execução paralela com `taskExecutor` para aumentar throughput sem partir para partitioning neste estágio.
+O **`cargaStep`** suporta execução paralela com `taskExecutor` para aumentar throughput sem partitioning. Validação e transformação permanecem single-thread (escritas em arquivo intermediário).
 
-- `app.batch.performance.concurrency`: tamanho do pool de threads;
-- `app.batch.performance.throttle-limit`: quantos chunks podem executar em paralelo no step;
-- `app.batch.performance.chunk-size`: tamanho do chunk para commit.
+- `app.batch.performance.concurrency`: tamanho do pool de threads na carga;
+- `app.batch.performance.chunk-size`: tamanho do chunk para commit (aplicado aos três steps).
 
 > Compatibilidade: `app.batch.resilience.chunk-size` foi mantido e continua como fallback para `performance.chunk-size`.
 
@@ -177,7 +178,7 @@ O step `importarClientesStep` suporta execução paralela com `taskExecutor` par
 
 ### Quando aumentar paralelismo
 
-Aumente gradualmente `concurrency` e `throttle-limit` quando:
+Aumente gradualmente `concurrency` quando:
 
 1. CPU e conexões de banco ainda estiverem com folga;
 2. `skip/retry` não estiverem crescendo por contenção;
@@ -193,19 +194,33 @@ Sugestão para laboratório: subir de `1 -> 2 -> 4` e observar tempo total do jo
 ## Executar testes
 
 ```bash
-./mvnw test
+mvn test
 ```
 
 Os testes usam perfil `test` com banco em memória H2.
 
+## CI (GitHub Actions)
+
+O repositório tem um workflow em `.github/workflows/ci.yml` que roda em todo **push** e **pull request** para `main`:
+
+1. Checkout do código
+2. Setup do **JDK 21** (Temurin) com cache do Maven
+3. `mvn -B verify` (compila, executa testes e valida o pacote)
+
+Não é necessário Postgres no CI: os testes usam H2 em memória (perfil `test`).
+
+Para acompanhar o status: aba **Actions** do repositório no GitHub.
+
 ## Estrutura principal
 
+- `.github/workflows/ci.yml`: pipeline CI (build + testes Maven, JDK 21)
 - `docker-compose.yml`: infraestrutura do Postgres
-- `src/main/java/.../batch`: configuração do job, step e listeners
+- `src/main/java/.../batch/BatchJobConfig.java`: job multi-step (validação → transformação → carga)
+- `src/main/java/.../batch/processor`: processors de cada step
 - `src/main/java/.../batch/listener/JobExecutionLoggingListener.java`: logs de início/fim/resumo do job
 - `src/main/java/.../job/JobTriggerService.java`: disparo compartilhado do job
 - `src/main/java/.../job/ImportarClientesJobScheduler.java`: agendamento opcional via cron
 - `src/main/java/.../web/BatchJobController.java`: endpoint de disparo do job
-- `src/main/resources/data/*.csv`: arquivos CSV de exemplo
-- `src/test`: testes de contexto, integração do job e Actuator
+- `src/main/resources/data/*.csv`: arquivos CSV de exemplo (UTF-8)
+- `src/test`: testes de contexto, integração multi-step, resiliência, paralelismo e Actuator
 
