@@ -8,6 +8,7 @@ Primeiro incremento funcional de um projeto de portfólio com processamento batc
 - Job que lê CSV, processa e grava no banco
 - Endpoint simples para disparar job com `inputFile`
 - Agendamento opcional via Spring Scheduler (enable/cron em `application.yml`)
+- Observabilidade básica com Spring Boot Actuator (health + metrics)
 - Logs e tratamento básico de falhas
 - Testes básicos
 
@@ -100,6 +101,28 @@ app:
 
 O endpoint `POST /api/jobs/importar-clientes` continua funcionando com o scheduler ligado ou desligado.
 
+## Observabilidade
+
+Superfície mínima do Actuator (sem `env`/`beans`/`heapdump`):
+
+| Endpoint | Uso |
+|---|---|
+| `GET /actuator/health` | Saúde da aplicação (`UP`/`DOWN`) |
+| `GET /actuator/metrics` | Lista de métricas (inclui JVM, HTTP e batch quando disponíveis) |
+| `GET /actuator/info` | Metadados básicos do app |
+
+Consultas rápidas:
+
+```bash
+curl http://localhost:8080/actuator/health
+curl http://localhost:8080/actuator/metrics
+curl "http://localhost:8080/actuator/metrics/jvm.memory.used"
+```
+
+Após disparar o job, os logs trazem início/fim com `status`, `duraçãoMs` e resumo por step (`read`/`write`/`skip`/`commit`/`rollback`).
+
+Configuração em `application.yml` (`management.endpoints.web.exposure.include`). Detalhes de health ficam em `when_authorized` (sem Spring Security = só o status agregado).
+
 ## Comportamento do job
 
 1. Lê CSV com colunas `nome,email`;
@@ -179,8 +202,10 @@ Os testes usam perfil `test` com banco em memória H2.
 
 - `docker-compose.yml`: infraestrutura do Postgres
 - `src/main/java/.../batch`: configuração do job, step e listeners
+- `src/main/java/.../batch/listener/JobExecutionLoggingListener.java`: logs de início/fim/resumo do job
 - `src/main/java/.../job/JobTriggerService.java`: disparo compartilhado do job
 - `src/main/java/.../job/ImportarClientesJobScheduler.java`: agendamento opcional via cron
 - `src/main/java/.../web/BatchJobController.java`: endpoint de disparo do job
 - `src/main/resources/data/*.csv`: arquivos CSV de exemplo
-- `src/test`: testes de contexto e integração básica do job
+- `src/test`: testes de contexto, integração do job e Actuator
+
