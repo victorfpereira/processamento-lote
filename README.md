@@ -7,6 +7,7 @@ Primeiro incremento funcional de um projeto de portfólio com processamento batc
 - Postgres via Docker Compose
 - Job que lê CSV, processa e grava no banco
 - Endpoint simples para disparar job com `inputFile`
+- Agendamento opcional via Spring Scheduler (enable/cron em `application.yml`)
 - Logs e tratamento básico de falhas
 - Testes básicos
 
@@ -48,8 +49,8 @@ Ou, se preferir Maven instalado:
 mvn spring-boot:run
 ```
 
-> Nesta versão, o job **não roda automaticamente no startup**.  
-> O disparo é feito manualmente por endpoint para facilitar testes e demonstração.
+> Por padrão, o job **não roda no startup** nem por cron (`app.batch.scheduler.enabled=false`).  
+> O disparo manual por endpoint continua disponível para testes e demonstração.
 
 ## Disparar job via endpoint (inputFile)
 
@@ -68,6 +69,36 @@ Disparo com arquivo alternativo de exemplo:
 ```bash
 curl -X POST "http://localhost:8080/api/jobs/importar-clientes?inputFile=classpath:data/clientes-demo.csv"
 ```
+
+## Agendamento (Spring Scheduler)
+
+O job de importação também pode ser disparado por cron, de forma independente do endpoint manual.
+
+Parâmetros em `application.yml`:
+
+```yml
+app:
+  batch:
+    scheduler:
+      enabled: false
+      cron: "0 0/5 * * * *"
+      input-file: classpath:data/clientes.csv
+```
+
+- `enabled`: liga/desliga o bean do scheduler (`false` por padrão);
+- `cron`: expressão cron do Spring (padrão: a cada 5 minutos);
+- `input-file`: arquivo usado no disparo agendado.
+
+Para ativar localmente:
+
+```yml
+app:
+  batch:
+    scheduler:
+      enabled: true
+```
+
+O endpoint `POST /api/jobs/importar-clientes` continua funcionando com o scheduler ligado ou desligado.
 
 ## Comportamento do job
 
@@ -148,6 +179,8 @@ Os testes usam perfil `test` com banco em memória H2.
 
 - `docker-compose.yml`: infraestrutura do Postgres
 - `src/main/java/.../batch`: configuração do job, step e listeners
+- `src/main/java/.../job/JobTriggerService.java`: disparo compartilhado do job
+- `src/main/java/.../job/ImportarClientesJobScheduler.java`: agendamento opcional via cron
 - `src/main/java/.../web/BatchJobController.java`: endpoint de disparo do job
 - `src/main/resources/data/*.csv`: arquivos CSV de exemplo
 - `src/test`: testes de contexto e integração básica do job

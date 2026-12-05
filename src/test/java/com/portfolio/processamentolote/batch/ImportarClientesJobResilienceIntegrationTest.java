@@ -69,7 +69,8 @@ class ImportarClientesJobResilienceIntegrationTest {
         assertThat(execution.getStatus()).isEqualTo(BatchStatus.FAILED);
         StepExecution stepExecution = execution.getStepExecutions().iterator().next();
         assertThat(stepExecution.getStatus().name()).isEqualTo("FAILED");
-        assertThat(TRANSIENT_ATTEMPTS.get()).isEqualTo(2);
+        // retry-limit=2 => 1 tentativa inicial + retries até esgotar (3 processamentos no Batch 5.x)
+        assertThat(TRANSIENT_ATTEMPTS.get()).isEqualTo(3);
         assertThat(repository.count()).isZero();
     }
 
@@ -92,7 +93,7 @@ class ImportarClientesJobResilienceIntegrationTest {
     @TestConfiguration
     static class ResilienceProcessorTestConfig {
 
-        @Bean(name = "clienteProcessor")
+        @Bean
         @Primary
         ItemProcessor<CsvRecord, ClienteProcessado> testClienteProcessor() {
             return item -> {

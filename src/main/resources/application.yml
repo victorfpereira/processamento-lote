@@ -33,3 +33,7 @@ app:
           initial-interval-ms: 200
           max-interval-ms: 2000
           multiplier: 2.0
+    scheduler:
+      enabled: false
+      cron: "0 0/5 * * * *"
+      input-file: classpath:data/clientes.csv
