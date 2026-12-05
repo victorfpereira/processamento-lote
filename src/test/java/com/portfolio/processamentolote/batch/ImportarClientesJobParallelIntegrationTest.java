@@ -1,6 +1,7 @@
 package com.portfolio.processamentolote.batch;
 
-import com.portfolio.processamentolote.batch.model.CsvRecord;
+import com.portfolio.processamentolote.batch.model.ClienteTransformado;
+import com.portfolio.processamentolote.batch.processor.ClienteCargaProcessor;
 import com.portfolio.processamentolote.domain.ClienteProcessado;
 import com.portfolio.processamentolote.domain.ClienteProcessadoRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -10,16 +11,13 @@ import org.springframework.batch.core.Job;
 import org.springframework.batch.core.JobExecution;
 import org.springframework.batch.core.JobParametersBuilder;
 import org.springframework.batch.core.launch.JobLauncher;
-import org.springframework.batch.item.ItemProcessor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.test.context.ActiveProfiles;
 
-import java.time.OffsetDateTime;
-import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -50,7 +48,7 @@ class ImportarClientesJobParallelIntegrationTest {
     }
 
     @Test
-    void deveProcessarComMultiplasThreadsQuandoConcorrenciaMaiorQueUm() throws Exception {
+    void deveProcessarCargaComMultiplasThreadsQuandoConcorrenciaMaiorQueUm() throws Exception {
         JobExecution execution = jobLauncher.run(importarClientesJob, new JobParametersBuilder()
                 .addString("inputFile", "classpath:data/clientes-teste-paralelo.csv")
                 .addLong("run.id", System.nanoTime())
@@ -67,15 +65,13 @@ class ImportarClientesJobParallelIntegrationTest {
 
         @Bean
         @Primary
-        ItemProcessor<CsvRecord, ClienteProcessado> testClienteProcessor() {
-            return item -> {
-                THREAD_NAMES.add(Thread.currentThread().getName());
-                ClienteProcessado cliente = new ClienteProcessado();
-                cliente.setNomeOriginal(item.nome().trim());
-                cliente.setNomeNormalizado(item.nome().trim().toUpperCase(Locale.ROOT));
-                cliente.setEmail(item.email().trim().toLowerCase(Locale.ROOT));
-                cliente.setProcessadoEm(OffsetDateTime.now());
-                return cliente;
+        ClienteCargaProcessor testClienteCargaProcessor() {
+            return new ClienteCargaProcessor() {
+                @Override
+                public ClienteProcessado process(ClienteTransformado item) {
+                    THREAD_NAMES.add(Thread.currentThread().getName());
+                    return super.process(item);
+                }
             };
         }
     }
