@@ -193,13 +193,26 @@ Sugestão para laboratório: subir de `1 -> 2 -> 4` e observar tempo total do jo
 ## Executar testes
 
 ```bash
-./mvnw test
+mvn test
 ```
 
 Os testes usam perfil `test` com banco em memória H2.
 
+## CI (GitHub Actions)
+
+O repositório tem um workflow em `.github/workflows/ci.yml` que roda em todo **push** e **pull request** para `main`:
+
+1. Checkout do código
+2. Setup do **JDK 21** (Temurin) com cache do Maven
+3. `mvn -B verify` (compila, executa testes e valida o pacote)
+
+Não é necessário Postgres no CI: os testes usam H2 em memória (perfil `test`).
+
+Para acompanhar o status: aba **Actions** do repositório no GitHub.
+
 ## Estrutura principal
 
+- `.github/workflows/ci.yml`: pipeline CI (build + testes Maven, JDK 21)
 - `docker-compose.yml`: infraestrutura do Postgres
 - `src/main/java/.../batch`: configuração do job, step e listeners
 - `src/main/java/.../batch/listener/JobExecutionLoggingListener.java`: logs de início/fim/resumo do job
