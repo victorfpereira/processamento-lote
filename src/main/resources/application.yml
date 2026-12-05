@@ -24,7 +24,6 @@ app:
     performance:
       chunk-size: 10
       concurrency: 1
-      throttle-limit: 1
     resilience:
       chunk-size: 10
       skip-limit: 100

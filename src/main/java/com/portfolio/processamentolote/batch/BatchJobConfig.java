@@ -6,6 +6,7 @@ import com.portfolio.processamentolote.batch.listener.JobExecutionLoggingListene
 import com.portfolio.processamentolote.batch.model.CsvRecord;
 import com.portfolio.processamentolote.domain.ClienteProcessado;
 import jakarta.validation.ValidationException;
+import org.springframework.batch.core.ItemProcessListener;
 import org.springframework.batch.core.Job;
 import org.springframework.batch.core.Step;
 import org.springframework.batch.core.configuration.annotation.StepScope;
@@ -19,17 +20,20 @@ import org.springframework.batch.item.file.FlatFileItemReader;
 import org.springframework.batch.item.file.builder.FlatFileItemReaderBuilder;
 import org.springframework.batch.item.support.SynchronizedItemStreamReader;
 import org.springframework.batch.item.support.builder.SynchronizedItemStreamReaderBuilder;
+import org.springframework.batch.repeat.RepeatOperations;
+import org.springframework.batch.repeat.support.TaskExecutorRepeatTemplate;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.Resource;
+import org.springframework.core.task.TaskExecutor;
 import org.springframework.dao.CannotAcquireLockException;
-import org.springframework.dao.DeadlockLoserDataAccessException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.dao.TransientDataAccessException;
+import org.springframework.retry.RetryListener;
 import org.springframework.retry.backoff.ExponentialBackOffPolicy;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.core.task.TaskExecutor;
 
 import java.time.OffsetDateTime;
 import java.util.Locale;
@@ -56,9 +60,8 @@ public class BatchJobConfig {
                                      RepositoryItemWriter<ClienteProcessado> clienteWriter,
                                      BatchStepSkipListener batchStepSkipListener,
                                      BatchStepRetryListener batchStepRetryListener,
-                                     TaskExecutor batchTaskExecutor,
+                                     RepeatOperations batchStepOperations,
                                      @Value("${app.batch.performance.chunk-size:${app.batch.resilience.chunk-size:10}}") int chunkSize,
-                                     @Value("${app.batch.performance.throttle-limit:1}") int throttleLimit,
                                      @Value("${app.batch.resilience.skip-limit:100}") int skipLimit,
                                      @Value("${app.batch.resilience.retry-limit:3}") int retryLimit,
                                      @Value("${app.batch.resilience.retry.backoff.initial-interval-ms:200}") long initialIntervalMs,
@@ -76,17 +79,29 @@ public class BatchJobConfig {
                 .writer(clienteWriter)
                 .faultTolerant()
                 .retry(TransientDataAccessException.class)
-                .retry(DeadlockLoserDataAccessException.class)
+                .retry(PessimisticLockingFailureException.class)
                 .retry(CannotAcquireLockException.class)
                 .retryLimit(retryLimit)
                 .backOffPolicy(backOffPolicy)
                 .skip(ValidationException.class)
                 .skipLimit(skipLimit)
                 .listener(batchStepSkipListener)
-                .listener(batchStepRetryListener)
-                .taskExecutor(batchTaskExecutor)
-                .throttleLimit(throttleLimit)
+                .listener((RetryListener) batchStepRetryListener)
+                .listener((ItemProcessListener<? super CsvRecord, ? super ClienteProcessado>) batchStepRetryListener)
+                .stepOperations(batchStepOperations)
                 .build();
+    }
+
+    @Bean
+    @SuppressWarnings("removal")
+    public RepeatOperations batchStepOperations(
+            TaskExecutor batchTaskExecutor,
+            @Value("${app.batch.performance.concurrency:1}") int concurrency) {
+        TaskExecutorRepeatTemplate repeatTemplate = new TaskExecutorRepeatTemplate();
+        repeatTemplate.setTaskExecutor(batchTaskExecutor);
+        // Align in-flight chunk submissions with the pool size (API still required in Batch 5.x).
+        repeatTemplate.setThrottleLimit(concurrency);
+        return repeatTemplate;
     }
 
     @Bean

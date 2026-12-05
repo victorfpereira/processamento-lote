@@ -15,7 +15,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
-import org.springframework.context.annotation.TestConfiguration;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.time.OffsetDateTime;
@@ -27,8 +27,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(properties = {
         "app.batch.performance.chunk-size=1",
-        "app.batch.performance.concurrency=4",
-        "app.batch.performance.throttle-limit=4"
+        "app.batch.performance.concurrency=4"
 })
 @ActiveProfiles("test")
 class ImportarClientesJobParallelIntegrationTest {
