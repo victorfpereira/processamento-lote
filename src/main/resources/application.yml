@@ -1,4 +1,6 @@
 spring:
+  application:
+    name: processamento-lote
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/processamento_lote}
     username: ${DB_USERNAME:postgres}
@@ -12,6 +14,24 @@ spring:
       initialize-schema: always
     job:
       enabled: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        # Superfície mínima para portfólio: health + metrics (sem env/beans/heapdump).
+        include: health,metrics,info
+  endpoint:
+    health:
+      show-details: when_authorized
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+info:
+  app:
+    name: ${spring.application.name}
+    description: Processamento em lote com Spring Batch
 
 logging:
   level:
