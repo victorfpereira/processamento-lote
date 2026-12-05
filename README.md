@@ -1,226 +1,140 @@
-# Processamento em Lote com Spring Batch
+# Processamento em Lote
 
-Primeiro incremento funcional de um projeto de portfólio com processamento batch:
+Projeto de portfólio que demonstra um pipeline batch com **Spring Boot 3.5** e **Spring Batch**: importação de CSV de clientes com validação, transformação e carga no Postgres, disparo via API, resiliência (skip/retry) e observabilidade mínima.
 
-- Spring Boot 3.5.x + Java 21
-- Spring Batch
-- Postgres via Docker Compose
-- Job multi-step: validação → transformação → carga
-- Endpoint simples para disparar job com `inputFile`
-- Agendamento opcional via Spring Scheduler (enable/cron em `application.yml`)
-- Observabilidade básica com Spring Boot Actuator (health + metrics)
-- Logs e tratamento básico de falhas
-- Testes básicos
+## O que este projeto demonstra
 
-## Escolha de versão (racional para portfólio)
-
-O projeto usa **Spring Boot 3.5.x** para equilibrar:
-
-- **Estabilidade de linha**: versão estável e madura para demonstração em portfólio;
-- **Compatibilidade atual**: alinhamento com Java 21 e ecossistema Spring 6.x;
-- **Manutenção simples**: permanece na mesma linha menor (`3.5.x`) para receber correções sem mudanças bruscas de comportamento.
-
-## Requisitos
-
-- Java 21
-- Maven 3.9+
-- Docker + Docker Compose
-
-## Subir infraestrutura (Postgres)
-
-```bash
-docker compose up -d
-```
-
-Banco disponível em:
-
-- URL: `jdbc:postgresql://localhost:5432/processamento_lote`
-- Usuário: `postgres`
-- Senha: `postgres`
-
-## Rodar a aplicação
-
-```bash
-./mvnw spring-boot:run
-```
-
-Ou, se preferir Maven instalado:
-
-```bash
-mvn spring-boot:run
-```
-
-> Por padrão, o job **não roda no startup** nem por cron (`app.batch.scheduler.enabled=false`).  
-> O disparo manual por endpoint continua disponível para testes e demonstração.
-
-## Disparar job via endpoint (inputFile)
-
-Endpoint:
-
-- `POST /api/jobs/importar-clientes`
-
-Disparo usando arquivo padrão (`classpath:data/clientes.csv`):
-
-```bash
-curl -X POST "http://localhost:8080/api/jobs/importar-clientes"
-```
-
-Disparo com arquivo alternativo de exemplo:
-
-```bash
-curl -X POST "http://localhost:8080/api/jobs/importar-clientes?inputFile=classpath:data/clientes-demo.csv"
-```
-
-## Agendamento (Spring Scheduler)
-
-O job de importação também pode ser disparado por cron, de forma independente do endpoint manual.
-
-Parâmetros em `application.yml`:
-
-```yml
-app:
-  batch:
-    scheduler:
-      enabled: false
-      cron: "0 0/5 * * * *"
-      input-file: classpath:data/clientes.csv
-```
-
-- `enabled`: liga/desliga o bean do scheduler (`false` por padrão);
-- `cron`: expressão cron do Spring (padrão: a cada 5 minutos);
-- `input-file`: arquivo usado no disparo agendado.
-
-Para ativar localmente:
-
-```yml
-app:
-  batch:
-    scheduler:
-      enabled: true
-```
-
-O endpoint `POST /api/jobs/importar-clientes` continua funcionando com o scheduler ligado ou desligado.
-
-## Observabilidade
-
-Superfície mínima do Actuator (sem `env`/`beans`/`heapdump`):
-
-| Endpoint | Uso |
+| Capacidade | Como aparece no código |
 |---|---|
-| `GET /actuator/health` | Saúde da aplicação (`UP`/`DOWN`) |
-| `GET /actuator/metrics` | Lista de métricas (inclui JVM, HTTP e batch quando disponíveis) |
-| `GET /actuator/info` | Metadados básicos do app |
+| Job multi-step | `validacaoStep` → `transformacaoStep` → `cargaStep` |
+| Processamento chunk-oriented | Leitura/processamento/escrita em chunks configuráveis |
+| Resiliência | Skip de registros inválidos + retry com backoff na carga |
+| Paralelismo controlado | Pool de threads só no step de carga |
+| Disparo sob demanda | `POST /api/jobs/importar-clientes` |
+| Agendamento opcional | Spring Scheduler (desligado por padrão) |
+| Observabilidade | Actuator (`health`, `metrics`, `info`) + logs de job/step |
+| Qualidade | Testes de integração (H2) + CI no GitHub Actions |
 
-Consultas rápidas:
+Escopo deliberadamente enxuto: um domínio (clientes), um job, infraestrutura local com Docker Compose. Sem filas, sem partitioning, sem dashboard custom.
 
-```bash
-curl http://localhost:8080/actuator/health
-curl http://localhost:8080/actuator/metrics
-curl "http://localhost:8080/actuator/metrics/jvm.memory.used"
+## Stack
+
+- Java 21 · Spring Boot 3.5 · Spring Batch · Spring Data JPA
+- Postgres 17 (Docker Compose) · H2 nos testes
+- Maven · GitHub Actions (JDK 21 + `mvn verify`)
+
+## Arquitetura
+
+```
+CSV (inputFile)
+      │
+      ▼
+┌─────────────────┐
+│  validacaoStep  │  lê CSV → valida nome/e-mail → validated.csv
+│  (skip inválidos)│
+└────────┬────────┘
+         ▼
+┌─────────────────┐
+│transformacaoStep│  normaliza nome/e-mail → transformed.csv
+└────────┬────────┘
+         ▼
+┌─────────────────┐
+│    cargaStep    │  persiste em clientes_processados (retry + opcional multi-thread)
+└────────┬────────┘
+         ▼
+      Postgres
 ```
 
-Após disparar o job, os logs trazem início/fim com `status`, `duraçãoMs` e resumo por step (`read`/`write`/`skip`/`commit`/`rollback`).
+**Disparo**
 
-Configuração em `application.yml` (`management.endpoints.web.exposure.include`). Detalhes de health ficam em `when_authorized` (sem Spring Security = só o status agregado).
+- Manual: `BatchJobController` → `JobTriggerService` → `importarClientesJob`
+- Agendado (opcional): `ImportarClientesJobScheduler` (mesmo serviço de disparo)
 
-## Comportamento do job (multi-step)
+**Pacotes principais**
 
-O `importarClientesJob` executa três steps em sequência, com arquivos intermediários UTF-8 em diretório temporário por execução:
+| Pacote / artefato | Responsabilidade |
+|---|---|
+| `batch/` | Job, steps, readers/writers, processors, listeners |
+| `job/` | Disparo compartilhado e scheduler |
+| `web/` | Endpoint HTTP de trigger |
+| `domain/` | Entidade JPA e repositório |
+| `docker-compose.yml` | Postgres local |
+| `.github/workflows/ci.yml` | Build + testes |
 
-1. **`validacaoStep`**: lê o CSV de entrada (`nome,email`), valida nome/e-mail e grava apenas registros válidos em `validated.csv`;
-2. **`transformacaoStep`**: lê os validados, normaliza nome (maiúsculas) e e-mail (minúsculas) e grava em `transformed.csv`;
-3. **`cargaStep`**: lê os transformados e persiste em `clientes_processados`.
+Arquivos intermediários UTF-8 ficam em diretório temporário por execução (`IntermediateFileResources`).
 
-Registros inválidos (nome/e-mail vazio) são **skipped** no step de validação, com log `WARN` (`[SKIP]`), sem interromper o job (respeitando `skip-limit`).
+## Como rodar a demo
 
-## Resiliência
+**Requisitos:** Java 21, Maven 3.9+ (ou `./mvnw`), Docker + Docker Compose.
 
-- Falhas transitórias no **`cargaStep`** (ex.: exceções de acesso a dados transitórias) usam **retry com backoff exponencial**.
-- Erros de validação (`ValidationException`) usam **skip** no **`validacaoStep`**, sem interromper o job.
-- Os logs foram separados:
-  - `[RETRY]` para tentativas de reprocessamento na carga;
-  - `[SKIP]` para registros descartados na validação.
+```bash
+# 1) Infra
+docker compose up -d
 
-Parâmetros de tuning em `application.yml`:
+# 2) App
+./mvnw spring-boot:run
+# Windows (PowerShell): .\mvnw.cmd spring-boot:run
+
+# 3) Disparar o job (CSV padrão no classpath)
+curl -X POST "http://localhost:8080/api/jobs/importar-clientes"
+
+# 4) (Opcional) Outro arquivo de exemplo
+curl -X POST "http://localhost:8080/api/jobs/importar-clientes?inputFile=classpath:data/clientes-demo.csv"
+
+# 5) Saúde
+curl http://localhost:8080/actuator/health
+```
+
+Postgres local: `jdbc:postgresql://localhost:5432/processamento_lote` · usuário/senha `postgres`/`postgres`.
+
+Por padrão o job **não** sobe no startup e o cron está **desligado** (`app.batch.scheduler.enabled=false`). O endpoint manual cobre a demo.
+
+**Testes**
+
+```bash
+./mvnw test
+```
+
+Perfil `test` usa H2 em memória (sem Postgres).
+
+## Destaques técnicos
+
+- **Pipeline em três steps** com contratos intermediários claros (`CsvRecord` → `ClienteValidado` → `ClienteTransformado` → `ClienteProcessado`).
+- **Skip** de `ValidationException` no step de validação (`skip-limit` configurável); logs `[SKIP]`.
+- **Retry com backoff exponencial** no `cargaStep` para falhas transitórias de acesso a dados; logs `[RETRY]`.
+- **Throughput**: `chunk-size` e `concurrency` em `application.yml`; validação/transformação single-thread; carga pode usar `taskExecutor`.
+- **Logs de execução**: listener de job com status, duração e resumo por step (`read`/`write`/`skip`/`commit`/`rollback`).
+- **Actuator enxuto**: só `health`, `metrics` e `info` (sem `env`/`beans`/`heapdump`).
+- **CI**: push/PR em `main` → Temurin 21 + `mvn -B verify`.
+
+### Tuning rápido (opcional)
 
 ```yml
 app:
   batch:
     performance:
       chunk-size: 10
-      concurrency: 1
+      concurrency: 1   # subir 1 → 2 → 4 só se CPU/DB tiverem folga
     resilience:
-      chunk-size: 10
       skip-limit: 100
       retry-limit: 3
-      retry:
-        backoff:
-          initial-interval-ms: 200
-          max-interval-ms: 2000
-          multiplier: 2.0
+    scheduler:
+      enabled: false
+      cron: "0 0/5 * * * *"
+      input-file: classpath:data/clientes.csv
 ```
 
-## Paralelismo e throughput
+CSVs de exemplo: `classpath:data/clientes.csv`, `classpath:data/clientes-demo.csv`.
 
-O **`cargaStep`** suporta execução paralela com `taskExecutor` para aumentar throughput sem partitioning. Validação e transformação permanecem single-thread (escritas em arquivo intermediário).
+## Estrutura do repositório
 
-- `app.batch.performance.concurrency`: tamanho do pool de threads na carga;
-- `app.batch.performance.chunk-size`: tamanho do chunk para commit (aplicado aos três steps).
-
-> Compatibilidade: `app.batch.resilience.chunk-size` foi mantido e continua como fallback para `performance.chunk-size`.
-
-### Trade-offs práticos
-
-- **Mais concorrência** pode aumentar throughput, mas também aumenta contenção em banco (locks/retries);
-- **Chunks menores** reduzem latência por item e melhoram distribuição entre threads, mas geram mais commits;
-- **Chunks maiores** reduzem overhead de commit, porém elevam custo de rollback em falha;
-- Em step multi-thread, a ordem de processamento/gravação não é determinística.
-
-### Quando aumentar paralelismo
-
-Aumente gradualmente `concurrency` quando:
-
-1. CPU e conexões de banco ainda estiverem com folga;
-2. `skip/retry` não estiverem crescendo por contenção;
-3. O ganho de throughput compensar a perda de previsibilidade de ordem.
-
-Sugestão para laboratório: subir de `1 -> 2 -> 4` e observar tempo total do job + logs de retry.
-
-### Dados de exemplo disponíveis
-
-- `classpath:data/clientes.csv`
-- `classpath:data/clientes-demo.csv`
-
-## Executar testes
-
-```bash
-mvn test
 ```
-
-Os testes usam perfil `test` com banco em memória H2.
-
-## CI (GitHub Actions)
-
-O repositório tem um workflow em `.github/workflows/ci.yml` que roda em todo **push** e **pull request** para `main`:
-
-1. Checkout do código
-2. Setup do **JDK 21** (Temurin) com cache do Maven
-3. `mvn -B verify` (compila, executa testes e valida o pacote)
-
-Não é necessário Postgres no CI: os testes usam H2 em memória (perfil `test`).
-
-Para acompanhar o status: aba **Actions** do repositório no GitHub.
-
-## Estrutura principal
-
-- `.github/workflows/ci.yml`: pipeline CI (build + testes Maven, JDK 21)
-- `docker-compose.yml`: infraestrutura do Postgres
-- `src/main/java/.../batch/BatchJobConfig.java`: job multi-step (validação → transformação → carga)
-- `src/main/java/.../batch/processor`: processors de cada step
-- `src/main/java/.../batch/listener/JobExecutionLoggingListener.java`: logs de início/fim/resumo do job
-- `src/main/java/.../job/JobTriggerService.java`: disparo compartilhado do job
-- `src/main/java/.../job/ImportarClientesJobScheduler.java`: agendamento opcional via cron
-- `src/main/java/.../web/BatchJobController.java`: endpoint de disparo do job
-- `src/main/resources/data/*.csv`: arquivos CSV de exemplo (UTF-8)
-- `src/test`: testes de contexto, integração multi-step, resiliência, paralelismo e Actuator
-
+.github/workflows/ci.yml
+docker-compose.yml
+src/main/java/.../batch/     # job multi-step + processors/listeners
+src/main/java/.../job/       # trigger + scheduler
+src/main/java/.../web/       # API de disparo
+src/main/java/.../domain/    # persistência
+src/main/resources/data/     # CSVs UTF-8
+src/test/                    # integração, resiliência, paralelismo, actuator
+```
