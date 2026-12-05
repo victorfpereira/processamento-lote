@@ -65,7 +65,7 @@ class ImportarClientesJobParallelIntegrationTest {
     @TestConfiguration
     static class ParallelProcessorTestConfig {
 
-        @Bean(name = "clienteProcessor")
+        @Bean
         @Primary
         ItemProcessor<CsvRecord, ClienteProcessado> testClienteProcessor() {
             return item -> {
